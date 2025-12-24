@@ -1,0 +1,158 @@
+name: Dev Deployment
+
+on:
+  push:
+    branches: 
+      -  main
+  workflow_dispatch:
+
+jobs:
+  erebor:
+    name: Erebor Scan
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      
+    environment: DEV
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: "Run Erebor scan"
+        uses: EMOrg-Prd/actions-erebor@v5
+        with:
+          client_id:  ${{ vars.SSG_AZURE_CLIENT_ID }}
+          language: TypeScript
+          path: ./src
+          app_type: WebApp
+      - uses: actions/upload-artifact@v4
+        if: (success() || failure())
+        with:
+          name: erebor
+          path: erebor_result.json
+
+  build:
+    needs: erebor
+    if: ${{needs.needs.erebor.result}} == 'success' 
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 18.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18.x
+
+      - name: Setup Nexus registry
+        run: |
+          npm config set registry https://nexus-repo.ssg.xom.cloud/repository/npm-proxy/
+          npm config set email ${{ secrets.NEXUS_EMAIL }}
+          echo email ${{ secrets.NEXUS_EMAIL }}
+          npm config set //nexus-repo.ssg.xom.cloud/repository/npm-proxy/:_auth ${{ secrets.NEXUS_BASE64_USERNAME_PASSWORD }}
+          npm config set strict-ssl true
+      
+      - name: Install npm
+        run: npm install --legacy-peer-deps
+
+      - name: Build
+        run: |
+          npm run build --prod
+
+      - name: Upload CWTD Web artifact for deployment job
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-cwtd-web
+          path: ./build/
+
+  deploy-dev:
+     needs: build
+     runs-on: ubuntu-latest
+     environment: DEV
+     
+     steps:
+       - name: Download Web artifact for Dev deployment job
+         id: deployment-download-dev
+         uses: actions/download-artifact@v4
+         with:
+           name: artifact-cwtd-web
+
+       - uses: cschleiden/replace-tokens@v1
+         with:
+            files: '["**/*.js"]'
+         env:
+            REACT_APP_CLIENT_ID: ${{ vars.REACT_APP_CLIENT_ID }}
+            REACT_APP_AUTHORITY: ${{ vars.REACT_APP_AUTHORITY }}
+            REACT_APP_REDIRECT_URI: ${{ vars.REACT_APP_REDIRECT_URI }}
+            REACT_APP_API_SCOPE: ${{ vars.REACT_APP_API_SCOPE }}
+            REACT_APP_API_URI: ${{ vars.REACT_APP_API_URI }}
+           
+       - name: Azure Static Web App Deploy
+         uses: Azure/static-web-apps-deploy@v1
+         with:
+           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+           action: "upload"
+           app_location: ${{steps.deployment-download-dev.outputs.download-path}}
+           output_location: ""
+           skip_app_build: true
+
+  deploy-acc:
+     needs: [build, deploy-dev]
+     runs-on: ubuntu-latest
+     environment: ACC
+     
+     steps:
+       - name: Download Web artifact for Dev deployment job
+         id: deployment-download-acc
+         uses: actions/download-artifact@v4
+         with:
+           name: artifact-cwtd-web
+
+       - uses: cschleiden/replace-tokens@v1
+         with:
+            files: '["**/*.js"]'
+         env:
+            REACT_APP_CLIENT_ID: ${{ vars.REACT_APP_CLIENT_ID }}
+            REACT_APP_AUTHORITY: ${{ vars.REACT_APP_AUTHORITY }}
+            REACT_APP_REDIRECT_URI: ${{ vars.REACT_APP_REDIRECT_URI }}
+            REACT_APP_API_SCOPE: ${{ vars.REACT_APP_API_SCOPE }}
+            REACT_APP_API_URI: ${{ vars.REACT_APP_API_URI }}
+           
+       - name: Azure Static Web App Deploy
+         uses: Azure/static-web-apps-deploy@v1
+         with:
+           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+           action: "upload"
+           app_location: ${{steps.deployment-download-acc.outputs.download-path}}
+           output_location: ""
+           skip_app_build: true
+  
+  deploy-prd:
+    needs: [build, deploy-dev,deploy-acc]
+    runs-on: ubuntu-latest
+    environment: PRD
+  
+    steps:
+      - name: Download Web artifact for Prd deployment job
+        id: deployment-download-prd
+        uses: actions/download-artifact@v4
+        with:
+          name: artifact-cwtd-web
+
+      - uses: cschleiden/replace-tokens@v1
+        with:
+            files: '["**/*.js"]'
+        env:
+            REACT_APP_CLIENT_ID: ${{ vars.REACT_APP_CLIENT_ID }}
+            REACT_APP_AUTHORITY: ${{ vars.REACT_APP_AUTHORITY }}
+            REACT_APP_REDIRECT_URI: ${{ vars.REACT_APP_REDIRECT_URI }}
+            REACT_APP_API_SCOPE: ${{ vars.REACT_APP_API_SCOPE }}
+            REACT_APP_API_URI: ${{ vars.REACT_APP_API_URI }}
+          
+      - name: Azure Static Web App Deploy
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: "upload"
+          app_location: ${{steps.deployment-download-prd.outputs.download-path}}
+          output_location: ""
+          skip_app_build: true

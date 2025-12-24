@@ -1,0 +1,73 @@
+/* ============================= */
+/* EMprint Font Family Setup */
+/* ============================= */
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-Light.ttf") format("truetype");
+  font-weight: 300;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-Semibold.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-Semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-LightItalic.ttf") format("truetype");
+  font-weight: 300;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-RegularItalic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-SemiboldItalic.ttf") format("truetype");
+  font-weight: 500;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-SemiboldItalic.ttf") format("truetype");
+  font-weight: 600;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "EMprint";
+  src: url("./fonts/EMprint-BoldItalic.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+}

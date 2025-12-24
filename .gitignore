@@ -1,0 +1,38 @@
+# Node dependenciess
+/node_modules
+
+# Build output
+/build
+/dist
+
+# Test coverage
+/coverage
+
+# Local environment variables
+.env
+.env.*
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# System files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# Editor and tool config
+.vscode/
+.idea/
+*.swp
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Yarn Plug'n'Play--
+.pnp
+.pnp.js
+
+

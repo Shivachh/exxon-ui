@@ -1,0 +1,130 @@
+name: Heimdall Scan Frontend
+
+permissions:
+  contents: read
+  id-token: write
+
+on:
+  push:
+    branches:
+      - develop
+      - release
+      - master
+    paths-ignore:
+      - ".github/workflows/ui-deploy.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Select environment for manual deployment"
+        required: true
+        type: choice
+        options:
+          - Prod
+          - Test
+          - Dev
+        default: Dev
+
+env:
+  DEV_HEIMDALL_SCOPE: "api://7d147598-5a45-4883-9d7e-6aae22fb728e/.default"
+  TEST_HEIMDALL_SCOPE: "api://40ed1f68-0668-49d4-a96c-c29b88c562cb/.default"
+  PROD_HEIMDALL_SCOPE: "api://c9c77673-295c-4fa9-b947-a2b870e9219d/.default"
+  DEV_TARGET_URL: "https://dev.emassist.xom.cloud"
+  TEST_TARGET_URL: "https://test.emassist.xom.cloud"
+  PROD_TARGET_URL: "https://prod.emassist.xom.cloud"
+
+jobs:
+  heimdall-scan:
+    name: Heimdall Scan for ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.event_name == 'push' && (github.ref_name == 'develop' && 'Dev' || github.ref_name == 'release' && 'Test' || github.ref_name == 'master' && 'Prod')) || (github.event_name == 'pull_request' && (github.base_ref == 'develop' && 'Dev' || github.base_ref == 'release' && 'Test' || github.base_ref == 'master' && 'Prod')) }} Env
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine environment and set variables
+        id: set-env
+        run: |
+          echo "🔍 Determining environment for Heimdall scan..."
+          echo "Event: ${{ github.event_name }}"
+          echo "Ref: ${{ github.ref_name }}"
+          echo "Base Ref: ${{ github.base_ref }}"
+
+          # Determine environment
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            ENV_TYPE="${{ inputs.environment }}"
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            case "${{ github.ref_name }}" in
+              develop) ENV_TYPE="Dev" ;;
+              release) ENV_TYPE="Test" ;;
+              master)  ENV_TYPE="Prod" ;;
+            esac
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            case "${{ github.base_ref }}" in
+              develop) ENV_TYPE="Dev" ;;
+              release) ENV_TYPE="Test" ;;
+              master)  ENV_TYPE="Prod" ;;
+            esac
+          fi
+
+          echo "Environment determined: $ENV_TYPE"
+          echo "ENV_TYPE=$ENV_TYPE" >> $GITHUB_OUTPUT
+
+          # Set environment-specific variables
+          case $ENV_TYPE in
+            "Prod")
+              echo "AZURE_CLIENT_ID=${{ secrets.PROD_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+              echo "HEIMDALL_SCOPE=${{ env.PROD_HEIMDALL_SCOPE }}" >> $GITHUB_OUTPUT
+              echo "TARGET_URL=${{ env.PROD_TARGET_URL }}" >> $GITHUB_OUTPUT
+              ;;
+            "Test")
+              echo "AZURE_CLIENT_ID=${{ secrets.DEV_TEST_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+              echo "HEIMDALL_SCOPE=${{ env.TEST_HEIMDALL_SCOPE }}" >> $GITHUB_OUTPUT
+              echo "TARGET_URL=${{ env.TEST_TARGET_URL }}" >> $GITHUB_OUTPUT
+              ;;
+            "Dev")
+              echo "AZURE_CLIENT_ID=${{ secrets.DEV_TEST_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+              echo "HEIMDALL_SCOPE=${{ env.DEV_HEIMDALL_SCOPE }}" >> $GITHUB_OUTPUT
+              echo "TARGET_URL=${{ env.DEV_TARGET_URL }}" >> $GITHUB_OUTPUT
+              ;;
+          esac
+
+          echo "✅ Environment variables set for $ENV_TYPE environment"
+
+      - name: "Run Heimdall scan"
+        id: heimdall_frontend_scan
+        uses: EMOrg-Prd/actions-heimdall@v9.0.0
+        with:
+          client_id: ${{ steps.set-env.outputs.AZURE_CLIENT_ID }}
+          tenant_id: ${{ secrets.VITE_AZURE_TENANT_ID }}   # REQUIRED
+          scope: ${{ steps.set-env.outputs.HEIMDALL_SCOPE }}
+          app_type: WebApp
+          target_url: ${{ steps.set-env.outputs.TARGET_URL }}
+          output_format: json
+
+      - name: Upload Heimdall results
+        uses: actions/upload-artifact@v4
+        if: (success() || failure())
+        with:
+          name: heimdall_frontend_${{ steps.set-env.outputs.ENV_TYPE }}
+          path: ${{ steps.heimdall_frontend_scan.outputs.result_file }}
+
+      - name: Assert Heimdall output
+        shell: bash
+        run: |
+          if [ '${{ steps.heimdall_frontend_scan.outputs.passed }}' != 'true' ]; then 
+            echo "::error::Heimdall result is '${{ steps.heimdall_frontend_scan.outputs.passed }}' but expect 'true'."
+            failed=true
+          fi
+          if [ ! -s "${{ steps.heimdall_frontend_scan.outputs.result_file }}" ]; then 
+            echo "::error::Result file '${{ steps.heimdall_frontend_scan.outputs.result_file }}' does not exist or is empty."
+            failed=true
+          fi
+          if ! jq type "${{ steps.heimdall_frontend_scan.outputs.result_file }}"; then 
+            echo "::error::Result file '${{ steps.heimdall_frontend_scan.outputs.result_file }}' is not JSON but expect JSON."
+            failed=true
+          fi
+          if [ "$failed" = "true" ]; then exit 99; fi
+
+
+
+          

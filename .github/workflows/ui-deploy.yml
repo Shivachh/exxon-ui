@@ -1,0 +1,314 @@
+name: UI Deployment
+
+permissions:
+  contents: read
+  id-token: write
+
+on:
+  push:
+    branches:
+      - master
+      - release
+      - develop
+    paths-ignore:
+      - ".github/workflows/heimdall.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Select environment for manual deployment"
+        required: true
+        type: choice
+        options:
+          - Prod
+          - Test
+          - Dev
+        default: Dev
+
+env:
+  NODE_VERSION: "20.16.0"
+
+jobs:
+  erebor:
+    name: Erebor Scan for ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.event_name == 'push' && (github.ref_name == 'develop' && 'Dev' || github.ref_name == 'release' && 'Test' || github.ref_name == 'master' && 'Prod')) || (github.event_name == 'pull_request' && (github.base_ref == 'develop' && 'Dev' || github.base_ref == 'release' && 'Test' || github.base_ref == 'master' && 'Prod')) }} Env
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine environment and set client ID for Erebor scan
+        id: set-env
+        run: |
+          echo "🔍 Determining environment for Erebor scan..."
+          echo "Event: ${{ github.event_name }}"
+          echo "Ref: ${{ github.ref_name }}"
+          echo "Base Ref: ${{ github.base_ref }}"
+          # Determine environment
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            ENV_TYPE="${{ inputs.environment }}"
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            case "${{ github.ref_name }}" in
+              develop) ENV_TYPE="Dev" ;;
+              release) ENV_TYPE="Test" ;;
+              master)  ENV_TYPE="Prod" ;;
+            esac
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            case "${{ github.base_ref }}" in
+              develop) ENV_TYPE="Dev" ;;
+              release) ENV_TYPE="Test" ;;
+              master)  ENV_TYPE="Prod" ;;
+            esac
+          fi
+          echo "Environment determined: $ENV_TYPE"
+          echo "ENV_TYPE=$ENV_TYPE" >> $GITHUB_OUTPUT
+          # Set the appropriate client ID based on environment
+          if [[ "$ENV_TYPE" == "Prod" ]]; then
+            echo "AZURE_CLIENT_ID=${{ secrets.PROD_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+          else
+            echo "AZURE_CLIENT_ID=${{ secrets.DEV_TEST_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+          fi
+          echo "✅ Azure Client ID set for $ENV_TYPE environment"
+
+      - name: Select appropriate Odin.md file based on environment
+        run: |
+          echo "📄 Selecting Odin.md file for ${{ steps.set-env.outputs.ENV_TYPE }} environment..."
+
+          # Determine which Odin file to use based on environment
+          if [[ "${{ steps.set-env.outputs.ENV_TYPE }}" == "Prod" ]]; then
+            ODIN_SOURCE="prod_env_Odin.md"
+          else
+            ODIN_SOURCE="dev_test_env_Odin.md"
+          fi
+
+          echo "📋 Using source file: $ODIN_SOURCE"
+
+          # Check if the source file exists
+          if [[ ! -f "$ODIN_SOURCE" ]]; then
+            echo "❌ Error: $ODIN_SOURCE not found!"
+            echo "📁 Current directory contents:"
+            ls -la
+            exit 1
+          fi
+
+          # Copy the selected file to Odin.md
+          cp "$ODIN_SOURCE" Odin.md
+          echo "✅ Copied $ODIN_SOURCE to Odin.md"
+
+          # Verify the final Odin.md exists
+          if [[ ! -f "Odin.md" ]]; then
+            echo "❌ Error: Odin.md was not created successfully"
+            exit 1
+          fi
+
+          echo "✅ Odin.md is ready for Erebor scan"
+          echo "📊 File size: $(ls -lh Odin.md | awk '{print $5}')"
+
+          # Remove BOTH environment-specific Odin files to keep repo clean
+          echo "🗑️  Cleaning up environment-specific Odin files..."
+          rm -f "dev_test_env_Odin.md"
+          rm -f "prod_env_Odin.md"
+          echo "✅ Removed both dev_test_env_Odin.md and prod_env_Odin.md"
+
+          # Final verification
+          if [[ -f "dev_test_env_Odin.md" ]] || [[ -f "prod_env_Odin.md" ]]; then
+            echo "⚠️  Warning: Some environment-specific Odin files still exist"
+          else
+            echo "✅ All environment-specific Odin files successfully removed"
+          fi
+
+          # Display root folder contents after all operations
+          echo ""
+          echo "📁 Root folder contents after Odin.md setup:"
+          echo "================================================"
+          ls -al
+          echo "================================================"
+
+      - name: "Run Erebor scan"
+        uses: EMOrg-Prd/actions-erebor@v5
+        with:
+          client_id: ${{ steps.set-env.outputs.AZURE_CLIENT_ID }}
+          language: typescript
+          path: ./
+
+      - uses: actions/upload-artifact@v4
+        if: (success() || failure())
+        with:
+          name: erebor
+          path: erebor_result.json
+
+  build:
+    name: Build Packages for ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.event_name == 'push' && (github.ref_name == 'develop' && 'Dev' || github.ref_name == 'release' && 'Test' || github.ref_name == 'master' && 'Prod')) || (github.event_name == 'pull_request' && (github.base_ref == 'develop' && 'Dev' || github.base_ref == 'release' && 'Test' || github.base_ref == 'master' && 'Prod')) }} Env
+    runs-on: ubuntu-latest
+    needs: erebor
+    if: |
+      (success() || failure()) && !cancelled()
+    outputs:
+      environment: ${{ steps.set-env.outputs.environment }}
+      webapp-name: ${{ steps.set-env.outputs.webapp-name }}
+      backend-api-url: ${{ steps.set-env.outputs.backend-api-url }}
+      frontend-url: ${{ steps.set-env.outputs.frontend-url }}
+      azure-login-client-id: ${{ steps.set-env.outputs.azure-login-client-id }}
+      azure-access-token-client-id: ${{ steps.set-env.outputs.azure-access-token-client-id }}
+      azure-client-id: ${{ steps.set-env.outputs.azure-client-id }}
+      azure-tenant-id: ${{ steps.set-env.outputs.azure-tenant-id }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set environment variables based on branch
+        id: set-env
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            # Manual trigger - use selected environment
+            ENV="${{ github.event.inputs.environment }}"
+          else
+            # Push trigger - determine environment from branch
+            if [[ "${{ github.ref }}" == "refs/heads/master" ]]; then
+              ENV="Prod"
+            elif [[ "${{ github.ref }}" == "refs/heads/release" ]]; then
+              ENV="Test"  
+            elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
+              ENV="Dev"
+            else
+              echo "::error::Unsupported branch: ${{ github.ref }}"
+              exit 1
+            fi
+          fi
+
+          echo "environment=$ENV" >> $GITHUB_OUTPUT
+
+          # Set environment-specific variables
+          case $ENV in
+            "Prod")
+              echo "webapp-name=${{ vars.PROD_ENV_FRONTEND_UI_WEBAPP }}" >> $GITHUB_OUTPUT
+              echo "backend-api-url=${{ vars.PROD_ENV_VITE_BACKEND_API_URL }}" >> $GITHUB_OUTPUT
+              echo "frontend-url=${{ vars.PROD_ENV_VITE_FRONTEND_URL }}" >> $GITHUB_OUTPUT
+              echo "azure-client-id=${{ secrets.PROD_ENV_VITE_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+              echo "azure-tenant-id=${{ secrets.VITE_AZURE_TENANT_ID }}" >> $GITHUB_OUTPUT
+              ;;
+            "Test")
+              echo "webapp-name=${{ vars.TEST_ENV_FRONTEND_UI_WEBAPP }}" >> $GITHUB_OUTPUT
+              echo "backend-api-url=${{ vars.TEST_ENV_VITE_BACKEND_API_URL }}" >> $GITHUB_OUTPUT
+              echo "frontend-url=${{ vars.TEST_ENV_VITE_FRONTEND_URL }}" >> $GITHUB_OUTPUT
+              echo "azure-client-id=${{ secrets.TEST_ENV_VITE_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+              echo "azure-tenant-id=${{ secrets.VITE_AZURE_TENANT_ID }}" >> $GITHUB_OUTPUT
+              ;;
+            "Dev")
+              echo "webapp-name=${{ vars.DEV_ENV_FRONTEND_UI_WEBAPP }}" >> $GITHUB_OUTPUT
+              echo "backend-api-url=${{ vars.DEV_ENV_VITE_BACKEND_API_URL }}" >> $GITHUB_OUTPUT
+              echo "frontend-url=${{ vars.DEV_ENV_VITE_FRONTEND_URL }}" >> $GITHUB_OUTPUT
+              echo "azure-client-id=${{ secrets.DEV_ENV_VITE_AZURE_CLIENT_ID }}" >> $GITHUB_OUTPUT
+              echo "azure-tenant-id=${{ secrets.VITE_AZURE_TENANT_ID }}" >> $GITHUB_OUTPUT
+              ;;
+          esac
+
+      - name: Use Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Nexus registry
+        run: |
+          AUTH_TOKEN=$(echo -n "${{ secrets.NEXUS_USERTOKEN }}:${{ secrets.NEXUS_PASSCODE }}" | base64)
+          echo "registry=https://nexus-repo.ssg.xom.cloud/repository/npm-proxy/" > ~/.npmrc
+          echo "//nexus-repo.ssg.xom.cloud/repository/npm-proxy/:_auth=$AUTH_TOKEN" >> ~/.npmrc
+          echo "always-auth=true" >> ~/.npmrc
+          echo "strict-ssl=true" >> ~/.npmrc
+
+      - name: Install npm dependencies
+        run: npm install --legacy-peer-deps --verbose
+
+      - name: Build project
+        run: |
+          echo "Building for ${{ steps.set-env.outputs.environment }} environment..."
+          echo "Backend API URL: ${{ steps.set-env.outputs.backend-api-url }}"
+          npm run build
+        env:
+          VITE_BACKEND_API_URL: ${{ steps.set-env.outputs.backend-api-url }}
+          VITE_FRONTEND_URL: ${{ steps.set-env.outputs.frontend-url }}
+          VITE_AZURE_CLIENT_ID: ${{ steps.set-env.outputs.azure-client-id }}
+          VITE_AZURE_TENANT_ID: ${{ steps.set-env.outputs.azure-tenant-id }}
+          VITE_DATADOG_APPLICATION_ID: ${{ secrets.VITE_DATADOG_APPLICATION_ID }}
+          VITE_DATADOG_CLIENT_TOKEN: ${{ secrets.VITE_DATADOG_CLIENT_TOKEN }}
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifact-${{ steps.set-env.outputs.environment }}
+          path: ./dist
+
+  deploy-dev:
+    name: Deploy to Dev Env
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.result == 'success' && (
+      (github.event_name == 'push' && github.ref_name == 'develop') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'Dev')
+      )
+    environment: develop
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-artifact-Dev
+          path: build-artifact
+
+      - name: Deploy to Azure Web App
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.DEV_ENV_FRONTEND_UI_WEBAPP }}
+          publish-profile: ${{ secrets.DEV_ENV_FRONTEND_UI_WEB_APP_PUBLISH_PROFILE }}
+          package: ./build-artifact
+          clean: true
+
+  deploy-test:
+    name: Deploy to Test Env
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.result == 'success' && (
+      (github.event_name == 'push' && github.ref_name == 'release') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'Test')
+      )
+    environment: Test
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-artifact-Test
+          path: build-artifact
+
+      - name: Deploy to Azure Web App
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.TEST_ENV_FRONTEND_UI_WEBAPP }}
+          publish-profile: ${{ secrets.TEST_ENV_FRONTEND_UI_WEB_APP_PUBLISH_PROFILE }}
+          package: ./build-artifact
+          clean: true
+
+  deploy-prod:
+    name: Deploy to Prod Env
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.result == 'success' && (
+      (github.event_name == 'push' && github.ref_name == 'master') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'Prod')
+      )
+    environment: Prod
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-artifact-Prod
+          path: build-artifact
+
+      - name: Deploy to Azure Web App
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.PROD_ENV_FRONTEND_UI_WEBAPP }}
+          publish-profile: ${{ secrets.PROD_ENV_FRONTEND_UI_WEB_APP_PUBLISH_PROFILE }}
+          package: ./build-artifact
+          clean: true

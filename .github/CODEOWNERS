@@ -1,0 +1,9 @@
+# This is a CODEOWNERS file.
+
+# Lines starting with '#' are comments.
+
+# The '*' pattern matches all files and directories in the repository.
+# You must replace @username and @org/team-name with real GitHub handles.
+# List as many users/teams as you need to be eligible to approve PRs.
+
+* @Harish-Yadav1_xom @priyanka-sharma1_xom @swapnil-kotkar_xom @aman-shivachh_xom
